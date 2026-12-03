@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
@@ -31,48 +31,47 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Validate and extract KPS ZIP
+      - name: Validate and extract project
         shell: bash
         run: |
           set -euo pipefail
 
-          mkdir -p project
+          mkdir -p "$GITHUB_WORKSPACE/project"
 
-          ZIP="$(find input -maxdepth 1 -type f -iname '*.zip' -print -quit)"
+          ZIP=$(find "$GITHUB_WORKSPACE/input" -maxdepth 1 -type f -iname '*.zip' -print -quit)
 
           if [ -z "$ZIP" ]; then
-            echo "::error::No ZIP file found inside input/"
+            echo "::error::KPS ZIP not found in input/"
             exit 1
           fi
 
-          echo "Checking archive: $ZIP"
           unzip -t "$ZIP"
+          unzip -q "$ZIP" -d "$GITHUB_WORKSPACE/project"
 
-          unzip -q "$ZIP" -d project
-
-          WRAPPER="$(find "$GITHUB_WORKSPACE/project" -type f -name gradlew -print -quit)"
+          WRAPPER=$(find "$GITHUB_WORKSPACE/project" -type f -name gradlew -print -quit)
 
           if [ -z "$WRAPPER" ]; then
-            echo "::error::Could not find gradlew inside the extracted ZIP."
-            echo "Extracted files:"
-            find project -maxdepth 4 -type f | head -100
+            echo "::error::gradlew is missing from the ZIP"
+            find "$GITHUB_WORKSPACE/project" -maxdepth 4 -type f | head -100
             exit 1
           fi
 
-          PROJECT_ROOT="$(dirname "$WRAPPER")"
+          ROOT=$(dirname "$WRAPPER")
 
-          if [ ! -f "$PROJECT_ROOT/settings.gradle" ] && [ ! -f "$PROJECT_ROOT/settings.gradle.kts" ]; then
-            echo "::error::Gradle settings file is missing."
+          if [ ! -f "$ROOT/settings.gradle" ] && [ ! -f "$ROOT/settings.gradle.kts" ]; then
+            echo "::error::Gradle settings file is missing"
             exit 1
           fi
 
-          echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
-          echo "KPS project found at: $PROJECT_ROOT"
+          if [ ! -f "$ROOT/gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "::error::Gradle wrapper JAR is missing"
+            exit 1
+          fi
 
-      - name: Build KPS debug APK
+          echo "PROJECT_ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "KPS project located successfully: $ROOT"
+
+      - name: Build APK
         shell: bash
         run: |
           set -euo pipefail
@@ -80,21 +79,19 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Locate APK
+      - name: Find generated APK
         shell: bash
         run: |
           set -euo pipefail
 
-          APK="$(find "$PROJECT_ROOT" -type f \
-            -path '*/build/outputs/apk/debug/*.apk' -print -quit)"
+          APK=$(find "$PROJECT_ROOT" -type f -path '*/build/outputs/apk/debug/*.apk' -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "::error::Build finished without a debug APK."
+            echo "::error::No debug APK was generated"
             exit 1
           fi
 
           echo "APK_PATH=$APK" >> "$GITHUB_ENV"
-          echo "Found APK: $APK"
 
       - name: Upload KPS APK
         uses: actions/upload-artifact@v4
